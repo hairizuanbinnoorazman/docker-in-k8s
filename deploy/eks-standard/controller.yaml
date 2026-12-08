@@ -1,0 +1,14 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dockube-controller
+  namespace: dockube-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: controller
+          imagePullPolicy: IfNotPresent
+          args:
+            - --namespace=dockube-workloads
+            - --load-balancer-class=service.k8s.aws/nlb

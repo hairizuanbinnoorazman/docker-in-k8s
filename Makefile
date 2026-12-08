@@ -27,6 +27,8 @@ test-unit:
 
 test-e2e: build
 	bash test/e2e/lifecycle.sh
+	bash test/e2e/ports.sh
+	bash test/e2e/port-updates.sh
 	bash test/e2e/compose.sh
 	bash test/e2e/build.sh
 	bash test/e2e/build-registry-security.sh

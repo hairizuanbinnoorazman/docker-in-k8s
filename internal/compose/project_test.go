@@ -272,3 +272,29 @@ configs:
 		t.Fatal("config content change did not change workload hash")
 	}
 }
+
+func TestExplicitComposePublishing(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "compose.yaml")
+	if err := os.WriteFile(file, []byte("name: publishing\nservices:\n  web:\n    image: busybox\n    ports: ['8080:80']\n    expose: ['9090']\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Load(context.Background(), LoadOptions{Files: []string{file}, PublishMode: "loadbalancer"}, "workloads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, service := range plan.Services {
+		if len(service.Spec.PublishedPorts) > 0 {
+			found = true
+			if len(service.Spec.PublishedPorts) != 1 || service.Spec.PublishedPorts[0].Target != 80 {
+				t.Fatal("expose must not be published")
+			}
+			if service.Spec.PublishMode != "loadbalancer" {
+				t.Fatal("missing mode")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("published Compose ports were lost")
+	}
+}

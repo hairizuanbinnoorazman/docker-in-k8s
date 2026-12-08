@@ -31,21 +31,23 @@ const (
 var GVR = schema.GroupVersionResource{Group: Group, Version: Version, Resource: Resource}
 
 type ContainerSpec struct {
-	Image        string
-	Command      []string
-	Args         []string
-	DesiredState string
-	Stdin        bool
-	TTY          bool
-	Env          []corev1.EnvVar
-	WorkingDir   string
-	Ports        []corev1.ContainerPort
-	Mounts       []Mount
-	Resources    corev1.ResourceRequirements
-	Readiness    *corev1.Probe
-	Liveness     *corev1.Probe
-	Startup      *corev1.Probe
-	Labels       map[string]string
+	Image          string
+	Command        []string
+	Args           []string
+	DesiredState   string
+	Stdin          bool
+	TTY            bool
+	Env            []corev1.EnvVar
+	WorkingDir     string
+	PublishMode    string
+	PublishedPorts []PublishedPort
+	Ports          []corev1.ContainerPort
+	Mounts         []Mount
+	Resources      corev1.ResourceRequirements
+	Readiness      *corev1.Probe
+	Liveness       *corev1.Probe
+	Startup        *corev1.Probe
+	Labels         map[string]string
 }
 
 type Mount struct {
@@ -98,15 +100,17 @@ func Spec(obj *unstructured.Unstructured) (ContainerSpec, error) {
 	stdin, _, _ := unstructured.NestedBool(obj.Object, "spec", "stdin")
 	tty, _, _ := unstructured.NestedBool(obj.Object, "spec", "tty")
 	var extended struct {
-		Env        []corev1.EnvVar             `json:"env"`
-		WorkingDir string                      `json:"workingDir"`
-		Ports      []corev1.ContainerPort      `json:"ports"`
-		Mounts     []Mount                     `json:"mounts"`
-		Resources  corev1.ResourceRequirements `json:"resources"`
-		Readiness  *corev1.Probe               `json:"readiness"`
-		Liveness   *corev1.Probe               `json:"liveness"`
-		Startup    *corev1.Probe               `json:"startup"`
-		Labels     map[string]string           `json:"labels"`
+		PublishMode    string                      `json:"publishMode"`
+		PublishedPorts []PublishedPort             `json:"publishedPorts"`
+		Env            []corev1.EnvVar             `json:"env"`
+		WorkingDir     string                      `json:"workingDir"`
+		Ports          []corev1.ContainerPort      `json:"ports"`
+		Mounts         []Mount                     `json:"mounts"`
+		Resources      corev1.ResourceRequirements `json:"resources"`
+		Readiness      *corev1.Probe               `json:"readiness"`
+		Liveness       *corev1.Probe               `json:"liveness"`
+		Startup        *corev1.Probe               `json:"startup"`
+		Labels         map[string]string           `json:"labels"`
 	}
 	specObject, _, _ := unstructured.NestedMap(obj.Object, "spec")
 	raw, err := json.Marshal(specObject)
@@ -121,7 +125,7 @@ func Spec(obj *unstructured.Unstructured) (ContainerSpec, error) {
 	}
 	return ContainerSpec{
 		Image: image, Command: command, Args: args, DesiredState: desiredState, Stdin: stdin, TTY: tty,
-		Env: extended.Env, WorkingDir: extended.WorkingDir, Ports: extended.Ports, Mounts: extended.Mounts,
+		PublishMode: extended.PublishMode, PublishedPorts: extended.PublishedPorts, Env: extended.Env, WorkingDir: extended.WorkingDir, Ports: extended.Ports, Mounts: extended.Mounts,
 		Resources: extended.Resources, Readiness: extended.Readiness, Liveness: extended.Liveness,
 		Startup: extended.Startup, Labels: extended.Labels,
 	}, nil
@@ -210,6 +214,8 @@ func PodFor(obj *unstructured.Unstructured, spec ContainerSpec) *corev1.Pod {
 func SpecHash(spec ContainerSpec) string {
 	copy := spec
 	copy.DesiredState = ""
+	copy.PublishedPorts = nil
+	copy.PublishMode = ""
 	raw, _ := json.Marshal(copy)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])[:16]
@@ -246,22 +252,24 @@ func nestedString(obj *unstructured.Unstructured, fields ...string) string {
 
 func specMap(spec ContainerSpec) map[string]any {
 	raw, _ := json.Marshal(struct {
-		Image        string                      `json:"image"`
-		Command      []string                    `json:"command"`
-		Args         []string                    `json:"args"`
-		DesiredState string                      `json:"desiredState"`
-		Stdin        bool                        `json:"stdin"`
-		TTY          bool                        `json:"tty"`
-		Env          []corev1.EnvVar             `json:"env,omitempty"`
-		WorkingDir   string                      `json:"workingDir,omitempty"`
-		Ports        []corev1.ContainerPort      `json:"ports,omitempty"`
-		Mounts       []Mount                     `json:"mounts,omitempty"`
-		Resources    corev1.ResourceRequirements `json:"resources,omitempty"`
-		Readiness    *corev1.Probe               `json:"readiness,omitempty"`
-		Liveness     *corev1.Probe               `json:"liveness,omitempty"`
-		Startup      *corev1.Probe               `json:"startup,omitempty"`
-		Labels       map[string]string           `json:"labels,omitempty"`
-	}{spec.Image, spec.Command, spec.Args, spec.DesiredState, spec.Stdin, spec.TTY, spec.Env, spec.WorkingDir, spec.Ports, spec.Mounts, spec.Resources, spec.Readiness, spec.Liveness, spec.Startup, spec.Labels})
+		PublishMode    string                      `json:"publishMode,omitempty"`
+		PublishedPorts []PublishedPort             `json:"publishedPorts,omitempty"`
+		Image          string                      `json:"image"`
+		Command        []string                    `json:"command"`
+		Args           []string                    `json:"args"`
+		DesiredState   string                      `json:"desiredState"`
+		Stdin          bool                        `json:"stdin"`
+		TTY            bool                        `json:"tty"`
+		Env            []corev1.EnvVar             `json:"env,omitempty"`
+		WorkingDir     string                      `json:"workingDir,omitempty"`
+		Ports          []corev1.ContainerPort      `json:"ports,omitempty"`
+		Mounts         []Mount                     `json:"mounts,omitempty"`
+		Resources      corev1.ResourceRequirements `json:"resources,omitempty"`
+		Readiness      *corev1.Probe               `json:"readiness,omitempty"`
+		Liveness       *corev1.Probe               `json:"liveness,omitempty"`
+		Startup        *corev1.Probe               `json:"startup,omitempty"`
+		Labels         map[string]string           `json:"labels,omitempty"`
+	}{spec.PublishMode, spec.PublishedPorts, spec.Image, spec.Command, spec.Args, spec.DesiredState, spec.Stdin, spec.TTY, spec.Env, spec.WorkingDir, spec.Ports, spec.Mounts, spec.Resources, spec.Readiness, spec.Liveness, spec.Startup, spec.Labels})
 	result := map[string]any{}
 	_ = json.Unmarshal(raw, &result)
 	return result

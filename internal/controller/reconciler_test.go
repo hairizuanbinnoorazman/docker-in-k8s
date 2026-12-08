@@ -140,3 +140,133 @@ func TestReconcileReplacesPodWhenConfigurationChanges(t *testing.T) {
 		t.Fatalf("image = %q", created.Spec.Containers[0].Image)
 	}
 }
+
+func TestPublishingPreservesAllocationAndCleansUp(t *testing.T) {
+	ctx := context.Background()
+	ports, _ := api.ParsePublishedPorts([]string{"8080"}, "nodeport")
+	spec := api.ContainerSpec{Image: "busybox", PublishedPorts: ports, PublishMode: "nodeport"}
+	obj := api.NewContainer("web", "workloads", spec)
+	obj.SetUID(types.UID("uid"))
+	obj.SetFinalizers([]string{api.Finalizer})
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
+	kc := kubernetesfake.NewSimpleClientset()
+	r := New(dc, kc, "workloads")
+	if err := r.Reconcile(ctx, obj); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := kc.CoreV1().Services("workloads").Get(ctx, api.PublishingServiceName(obj), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Spec.Ports[0].NodePort = 32123
+	svc.Spec.ClusterIP = "10.0.0.8"
+	svc.Annotations = map[string]string{"provider": "retained"}
+	if _, err := kc.CoreV1().Services("workloads").Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcilePublishing(ctx, obj, spec); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := kc.CoreV1().Services("workloads").Get(ctx, svc.Name, metav1.GetOptions{})
+	if current.Spec.Ports[0].NodePort != 32123 || current.Spec.ClusterIP != "10.0.0.8" || current.Annotations["provider"] != "retained" {
+		t.Fatal("lost allocated Service state")
+	}
+	// A stopped workload retains its Service allocation for the next start.
+	spec.DesiredState = "Stopped"
+	if err := r.reconcilePublishing(ctx, obj, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.deletePublishing(ctx, obj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kc.CoreV1().Services("workloads").Get(ctx, svc.Name, metav1.GetOptions{}); err == nil {
+		t.Fatal("Service was not deleted")
+	}
+	// Refuse to adopt/delete unrelated resources even if their name matches.
+	svc.OwnerReferences = nil
+	if _, err := kc.CoreV1().Services("workloads").Create(ctx, svc, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcilePublishing(ctx, obj, spec); err == nil {
+		t.Fatal("adopted foreign Service")
+	}
+	if err := r.deletePublishing(ctx, obj); err == nil {
+		t.Fatal("deleted foreign Service")
+	}
+}
+
+func TestLoadBalancerClassAndProviderDefaults(t *testing.T) {
+	ctx := context.Background()
+	ports, _ := api.ParsePublishedPorts([]string{"8080:80"}, "loadbalancer")
+	spec := api.ContainerSpec{Image: "busybox", PublishedPorts: ports, PublishMode: "loadbalancer"}
+	obj := api.NewContainer("web", "workloads", spec)
+	obj.SetUID(types.UID("uid"))
+	kc := kubernetesfake.NewSimpleClientset()
+	r := New(dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj), kc, "workloads")
+	r.LoadBalancerClass = "eks.amazonaws.com/nlb"
+	if err := r.reconcilePublishing(ctx, obj, spec); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := kc.CoreV1().Services("workloads").Get(ctx, api.PublishingServiceName(obj), metav1.GetOptions{})
+	if svc.Spec.LoadBalancerClass == nil || *svc.Spec.LoadBalancerClass != r.LoadBalancerClass {
+		t.Fatal("lost EKS load balancer class")
+	}
+	if svc.Spec.Ports[0].Port != 8080 || svc.Spec.Ports[0].TargetPort.IntVal != 80 {
+		t.Fatal("lost LoadBalancer frontend/target mapping")
+	}
+	// A mutating provider's default class must not be cleared on the next resync.
+	r.LoadBalancerClass = ""
+	if err := r.reconcilePublishing(ctx, obj, spec); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ = kc.CoreV1().Services("workloads").Get(ctx, svc.Name, metav1.GetOptions{})
+	if svc.Spec.LoadBalancerClass == nil {
+		t.Fatal("cleared provider-assigned class")
+	}
+}
+
+func TestReorderedAutomaticPublication(t *testing.T) {
+	ctx := context.Background()
+	ports, _ := api.ParsePublishedPorts([]string{"8080", "32000:8081"}, "nodeport")
+	spec := api.ContainerSpec{Image: "busybox", PublishedPorts: ports, PublishMode: "nodeport"}
+	obj := api.NewContainer("web", "workloads", spec)
+	obj.SetUID(types.UID("uid"))
+	svc := api.PublishingService(obj, spec)
+	svc.Spec.Ports[0].NodePort = 32123
+	kc := kubernetesfake.NewSimpleClientset(svc)
+	r := New(dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj), kc, "workloads")
+	spec.PublishedPorts[0], spec.PublishedPorts[1] = spec.PublishedPorts[1], spec.PublishedPorts[0]
+	if err := r.reconcilePublishing(ctx, obj, spec); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := kc.CoreV1().Services("workloads").Get(ctx, svc.Name, metav1.GetOptions{})
+	if current.Spec.Ports[0].NodePort != 32000 || current.Spec.Ports[1].NodePort != 32123 {
+		t.Fatal("reordering changed or duplicated the automatic allocation")
+	}
+}
+
+func TestPublishingBackendTransitionClearsProviderFields(t *testing.T) {
+	ctx := context.Background()
+	ports, _ := api.ParsePublishedPorts([]string{"8080:80"}, "loadbalancer")
+	spec := api.ContainerSpec{Image: "busybox", PublishedPorts: ports, PublishMode: "loadbalancer"}
+	obj := api.NewContainer("web", "workloads", spec)
+	obj.SetUID(types.UID("uid"))
+	svc := api.PublishingService(obj, spec)
+	allocate := true
+	class := "provider/class"
+	svc.Spec.AllocateLoadBalancerNodePorts = &allocate
+	svc.Spec.LoadBalancerClass = &class
+	svc.Spec.ExternalTrafficPolicy = "Local"
+	svc.Spec.HealthCheckNodePort = 32199
+	svc.Spec.Ports[0].NodePort = 32123
+	kc := kubernetesfake.NewSimpleClientset(svc)
+	r := New(dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj), kc, "workloads")
+	spec.PublishMode = "clusterip"
+	if err := r.reconcilePublishing(ctx, obj, spec); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := kc.CoreV1().Services("workloads").Get(ctx, svc.Name, metav1.GetOptions{})
+	if current.Spec.AllocateLoadBalancerNodePorts != nil || current.Spec.LoadBalancerClass != nil || current.Spec.ExternalTrafficPolicy != "" || current.Spec.HealthCheckNodePort != 0 || current.Spec.Ports[0].NodePort != 0 {
+		t.Fatal("retained fields invalid for a ClusterIP Service")
+	}
+}

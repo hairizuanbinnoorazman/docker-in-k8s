@@ -15,9 +15,11 @@ import (
 
 func main() {
 	var namespace string
+	var loadBalancerClass string
 	var interval time.Duration
 	flag.StringVar(&namespace, "namespace", os.Getenv("DOCKUBE_NAMESPACE"), "namespace to reconcile; empty means all namespaces")
 	flag.DurationVar(&interval, "interval", 2*time.Second, "reconciliation interval")
+	flag.StringVar(&loadBalancerClass, "load-balancer-class", "", "loadBalancerClass for published LoadBalancer Services")
 	flag.Parse()
 
 	config, err := kube.Config()
@@ -33,6 +35,7 @@ func main() {
 	defer cancel()
 
 	reconciler := controller.New(clients.Dynamic, clients.Core, namespace)
+	reconciler.LoadBalancerClass = loadBalancerClass
 	if err := reconciler.Run(ctx, interval); err != nil && ctx.Err() == nil {
 		exit(err)
 	}

@@ -14,6 +14,7 @@ import (
 )
 
 type composeOptions struct {
+	publishMode string
 	files       []string
 	projectName string
 	workingDir  string
@@ -22,6 +23,7 @@ type composeOptions struct {
 func newComposeCommand(opts *options) *cobra.Command {
 	composeOpts := &composeOptions{}
 	cmd := &cobra.Command{Use: "compose", Short: "Manage a Compose project on Kubernetes"}
+	cmd.PersistentFlags().StringVar(&composeOpts.publishMode, "publish-mode", "", "publish Compose ports through nodeport, loadbalancer, or clusterip (default: existing internal DNS Service only)")
 	cmd.PersistentFlags().StringSliceVarP(&composeOpts.files, "file", "f", nil, "Compose configuration files")
 	cmd.PersistentFlags().StringVarP(&composeOpts.projectName, "project-name", "p", "", "Compose project name")
 	cmd.PersistentFlags().StringVar(&composeOpts.workingDir, "project-directory", "", "Compose project working directory")
@@ -30,7 +32,7 @@ func newComposeCommand(opts *options) *cobra.Command {
 }
 
 func loadCompose(cmd *cobra.Command, opts *options, composeOpts *composeOptions) (*composeproject.Plan, error) {
-	return composeproject.Load(cmd.Context(), composeproject.LoadOptions{Files: composeOpts.files, ProjectName: composeOpts.projectName, WorkingDir: composeOpts.workingDir}, opts.namespace)
+	return composeproject.Load(cmd.Context(), composeproject.LoadOptions{PublishMode: composeOpts.publishMode, Files: composeOpts.files, ProjectName: composeOpts.projectName, WorkingDir: composeOpts.workingDir}, opts.namespace)
 }
 
 func composeClients(opts *options) composeproject.Clients {

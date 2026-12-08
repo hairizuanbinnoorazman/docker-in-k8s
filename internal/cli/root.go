@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"fmt"
+
 	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -66,6 +68,8 @@ func NewRootCommand() *cobra.Command {
 		newBuildCommand(opts),
 		newRunCommand(opts),
 		newPSCommand(opts),
+		newPortCommand(opts),
+		newPortForwardCommand(opts),
 		newRMCommand(opts),
 		newLogsCommand(opts),
 		newStateCommand(opts, "stop", "Stopped"),
@@ -264,6 +268,9 @@ func waitForPhase(ctx context.Context, opts *options, name, phase string, timeou
 		if err != nil {
 			return err
 		}
+		if status := api.Status(obj); status.Phase == "PublishError" && phase == "Running" {
+			return fmt.Errorf("port publishing failed: %s", status.Reason)
+		}
 		if api.Status(obj).Phase == phase {
 			return nil
 		}
@@ -277,6 +284,11 @@ func waitForPhase(ctx context.Context, opts *options, name, phase string, timeou
 
 func newRunCommand(opts *options) *cobra.Command {
 	var name string
+	var publish []string
+	var publishMode string
+	var env []string
+	var workdir string
+	var entrypoint string
 	var detach bool
 	var stdin bool
 	var tty bool
@@ -285,15 +297,37 @@ func newRunCommand(opts *options) *cobra.Command {
 		Short: "Create and run a logical container",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			ports, err := api.ParsePublishedPorts(publish, publishMode)
+			if err != nil {
+				return err
+			}
 			if name == "" {
 				name = generatedName(args[0])
 			}
 			spec := api.ContainerSpec{
-				Image: args[0], DesiredState: "Running", Stdin: stdin, TTY: tty,
+				Image: args[0], DesiredState: "Running", Stdin: stdin, TTY: tty, PublishedPorts: ports, PublishMode: publishMode, WorkingDir: workdir,
 			}
 			if len(args) > 1 {
 				spec.Command = []string{args[1]}
 				spec.Args = args[2:]
+			}
+			if entrypoint != "" {
+				spec.Command = []string{entrypoint}
+				spec.Args = args[1:]
+			}
+			for _, value := range env {
+				key, val, found := strings.Cut(value, "=")
+				if key == "" {
+					return fmt.Errorf("environment variable name cannot be empty")
+				}
+				if !found {
+					var ok bool
+					val, ok = os.LookupEnv(key)
+					if !ok {
+						continue
+					}
+				}
+				spec.Env = append(spec.Env, corev1.EnvVar{Name: key, Value: val})
 			}
 			obj := api.NewContainer(name, opts.namespace, spec)
 			created, err := opts.client.Resource(api.GVR).Namespace(opts.namespace).Create(cmd.Context(), obj, metav1.CreateOptions{})
@@ -309,6 +343,11 @@ func newRunCommand(opts *options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "assign a name")
+	cmd.Flags().StringArrayVarP(&publish, "publish", "p", nil, "publish [PORT:]CONTAINER_PORT[/tcp|udp] through a Service")
+	cmd.Flags().StringVar(&publishMode, "publish-mode", "nodeport", "Service publishing: nodeport, loadbalancer, clusterip")
+	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "set NAME=value or inherit NAME from the local environment")
+	cmd.Flags().StringVarP(&workdir, "workdir", "w", "", "working directory inside the container")
+	cmd.Flags().StringVar(&entrypoint, "entrypoint", "", "override image entrypoint")
 	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "run in background")
 	cmd.Flags().BoolVarP(&stdin, "interactive", "i", false, "keep stdin open")
 	cmd.Flags().BoolVarP(&tty, "tty", "t", false, "allocate a TTY")
@@ -329,7 +368,7 @@ func newPSCommand(opts *options) *cobra.Command {
 				return err
 			}
 			writer := tabwriter.NewWriter(opts.out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(writer, "CONTAINER ID\tIMAGE\tCREATED\tSTATUS\tNAMES")
+			fmt.Fprintln(writer, "CONTAINER ID\tIMAGE\tCREATED\tSTATUS\tPORTS\tNAMES")
 			now := time.Now()
 			for i := range list.Items {
 				obj := &list.Items[i]
@@ -341,8 +380,8 @@ func newPSCommand(opts *options) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n",
-					status.ID, spec.Image, humanDuration(now.Sub(obj.GetCreationTimestamp().Time)), displayStatus(status), obj.GetName())
+				fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\n",
+					status.ID, spec.Image, humanDuration(now.Sub(obj.GetCreationTimestamp().Time)), displayStatus(status), publishedSummary(spec), obj.GetName())
 			}
 			return writer.Flush()
 		},
@@ -406,6 +445,8 @@ func waitForTerminal(ctx context.Context, opts *options, name, id string) error 
 		}
 		status := api.Status(obj)
 		switch status.Phase {
+		case "PublishError":
+			return fmt.Errorf("port publishing failed: %s", status.Reason)
 		case "Succeeded":
 			fmt.Fprintln(opts.out, id)
 			return nil

@@ -46,6 +46,8 @@ The `dockube-user` ServiceAccount needs namespace-scoped RBAC for:
 | `pods` | `get` | Resolving the active Pod |
 | `pods/log` | `get` | `docker logs` |
 | `pods/exec` | `create` | `docker exec` |
+| `services` | `get` | Published endpoint lookup |
+| `pods/portforward` | `create` | `dockube port-forward` |
 
 The toolbox Pod must allow its ServiceAccount token to be mounted. This access
 should only be granted to designated user-facing Pods and should be restricted
@@ -77,8 +79,10 @@ is not implemented.
 | `docker run -d` | Available | Returns a stable 12-character logical container ID. |
 | `docker run --name NAME` | Available | Assigns a stable logical container name. |
 | `docker run -i`, `docker run -t`, `docker run -it` | Partial | Configures stdin/TTY on the Pod, but foreground `run` does not currently attach an interactive session. |
-| Other `docker run` flags | Not available | Ports, volumes, environment variables, resources, networks, privileges, restart policies, and other Docker flags are not implemented. |
-| `docker ps` | Available | Lists running managed `DockerContainer` resources. |
+| `docker run -p`, `--publish` | Partial | TCP/UDP Service publishing with fixed ports, automatic NodePorts, ranges, and explicit NodePort/LoadBalancer/ClusterIP backends. Endpoint addresses differ from Docker; see [port publishing](docs/port-publishing.md). |
+| `docker run -e`, `-w`, `--entrypoint` | Available | Environment values/inheritance, working directory, and a program entrypoint override. |
+| Other `docker run` flags | Not available | Volumes, resources, networks, privileges, restart policies, and other Docker flags are not implemented. |
+| `docker ps` | Available | Lists running managed resources with requested port mappings; `port` resolves allocated endpoints. |
 | `docker ps -a` | Available | Lists running and stopped/completed managed resources. Other `ps` flags are not implemented. |
 | `docker logs CONTAINER` | Available | Reads logs from the current Kubernetes Pod. |
 | `docker logs -f` | Available | Follows the current Pod log stream. |
@@ -91,12 +95,14 @@ is not implemented.
 | `docker rm CONTAINER [...]` | Available | Deletes the logical container and its managed Pod. Force and volume flags are not implemented. |
 | Container name lookup | Available | Commands accept the logical name. |
 | Container ID lookup | Available | Commands accept an unambiguous prefix of the 12-character logical ID. |
+| `docker port` | Partial | Resolves published Kubernetes Service endpoints by container name or ID and optional private port/protocol. |
+| `dockube port-forward` | Available | Explicit localhost TCP forwarding through the Kubernetes API while the command runs. |
 | `docker create` | Not available | No create-without-starting command yet. |
 | `docker inspect` | Not available | Kubernetes resources can be inspected with `kubectl` in the meantime. |
 | `docker attach` | Not available | Only `exec` currently supports interactive streaming. |
-| `docker kill`, `wait`, `port`, `cp`, `top`, `stats`, `events` | Not available | Not implemented. |
+| `docker kill`, `wait`, `cp`, `top`, `stats`, `events` | Not available | Not implemented. |
 | `docker compose config` | Available | Uses compose-go/v2 to merge, interpolate, normalize, and validate the complete project without cluster access. |
-| `docker compose up -d` | Partial | Idempotently creates one logical workload and ClusterIP Service per service, plus ConfigMaps and PVCs. Replicas are limited to one. |
+| `docker compose up -d` | Partial | Idempotently creates one logical workload and ClusterIP Service per service, plus ConfigMaps and PVCs. Replicas are limited to one. `--publish-mode` opts into external Service publishing. |
 | `docker compose ps`, `logs` | Available | Lists project workloads and reads current Pod logs. `logs -f` is best used with one service. |
 | `docker compose stop`, `start`, `restart` | Available | Operates on every service in the project. Replacement Pods receive new UIDs and IPs. |
 | `docker compose down` | Available | Removes workloads, Services, and generated ConfigMaps. PVCs are retained unless `--volumes` is supplied. |
@@ -206,7 +212,7 @@ remove stale project workloads without creating duplicates.
 | `entrypoint`, `command` | Supported | Container command and arguments. |
 | `environment`, `env_file` | Supported | Resolved by compose-go before apply; values are stored in the workload spec. |
 | `working_dir`, `stdin_open`, `tty` | Supported | Container fields. |
-| `expose`, `ports` | Partial | ClusterIP Service ports only. Published ports become Service ports; no host binding or public LoadBalancer is created. |
+| `expose`, `ports` | Partial | Internal ClusterIP DNS ports by default. `compose --publish-mode nodeport|loadbalancer|clusterip up -d` also publishes `ports` through an owned Service; host IP bindings remain unsupported. |
 | `deploy.resources` CPU/memory requests and limits | Supported | Kubernetes resource requests and limits. |
 | `healthcheck` with `CMD` or `CMD-SHELL` | Supported | Readiness and liveness exec probes; `start_period` also creates a startup probe. |
 | Named volumes | Supported | 1 GiB `ReadWriteOnce` PVCs by default. External volumes reference existing PVCs. PVCs survive `down`; `down --volumes` deletes managed PVCs. |
@@ -299,3 +305,12 @@ need CPU emulation. A `RUN` instruction for a non-native architecture requires
 the cluster node to have a matching `binfmt_misc` emulator; dockube does not
 install host-level emulators and BuildKit will fail the affected platform when
 one is unavailable.
+
+## Port publishing and cloud deployment
+
+See [port publishing and the Docker comparison](docs/port-publishing.md) for
+TCP/UDP mapping syntax, localhost forwarding, endpoint discovery, and the
+NodePort range differences. See [GKE/EKS deployment code](docs/cloud-deployment.md)
+for renderable overlays, registry configuration, and provider requirements. The
+new cloud overlays have been rendered locally; cloud runtime verification remains
+pending by design.

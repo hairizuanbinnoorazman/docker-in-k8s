@@ -23,6 +23,7 @@ import (
 )
 
 type LoadOptions struct {
+	PublishMode string
 	Files       []string
 	ProjectName string
 	WorkingDir  string
@@ -90,7 +91,33 @@ func Load(ctx context.Context, options LoadOptions, namespace string) (*Plan, er
 	if err != nil {
 		return nil, err
 	}
-	return translate(project, namespace, normalized)
+	plan, err := translate(project, namespace, normalized)
+	if err != nil {
+		return nil, err
+	}
+	if options.PublishMode != "" {
+		if _, err := api.ParsePublishedPorts(nil, options.PublishMode); err != nil {
+			return nil, err
+		}
+		for i := range plan.Services {
+			service := &plan.Services[i]
+			var values []string
+			for _, port := range project.Services[service.Name].Ports {
+				value := fmt.Sprintf("%d/%s", port.Target, port.Protocol)
+				if port.Published != "" {
+					value = port.Published + ":" + value
+				}
+				values = append(values, value)
+			}
+			ports, err := api.ParsePublishedPorts(values, options.PublishMode)
+			if err != nil {
+				return nil, fmt.Errorf("service %s: %w", service.Name, err)
+			}
+			service.Spec.PublishedPorts = ports
+			service.Spec.PublishMode = options.PublishMode
+		}
+	}
+	return plan, nil
 }
 
 func validate(project *composetypes.Project) error {
