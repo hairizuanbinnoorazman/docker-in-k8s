@@ -149,36 +149,65 @@ func newComposeLogsCommand(opts *options, composeOpts *composeOptions) *cobra.Co
 }
 
 func newComposeStateCommand(opts *options, composeOpts *composeOptions, name, state string) *cobra.Command {
-	return &cobra.Command{Use: name, Short: name + " Compose services", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var timeout int64
+	cmd := &cobra.Command{Use: name, Short: name + " Compose services", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		var override *int64
+		if state == "Stopped" {
+			var err error
+			override, err = stopTimeoutOverride(cmd, timeout)
+			if err != nil {
+				return err
+			}
+		}
 		plan, err := loadCompose(cmd, opts, composeOpts)
 		if err != nil {
 			return err
 		}
-		if err := composeproject.SetState(cmd.Context(), composeClients(opts), opts.namespace, plan.Name, state); err != nil {
+		if err := composeproject.SetStateWithTimeout(cmd.Context(), composeClients(opts), opts.namespace, plan.Name, state, override); err != nil {
 			return err
 		}
 		for _, service := range plan.Services {
-			if err := waitForPhase(cmd.Context(), opts, service.ContainerName, state, 60*time.Second); err != nil {
+			wait := time.Minute
+			if state == "Stopped" {
+				wait, err = containerStopWaitTimeout(cmd.Context(), opts, service.ContainerName)
+				if err != nil {
+					return err
+				}
+			}
+			if err := waitForPhase(cmd.Context(), opts, service.ContainerName, state, wait); err != nil {
 				return err
 			}
 			fmt.Fprintln(opts.out, service.Name)
 		}
 		return nil
 	}}
+	if state == "Stopped" {
+		addStopTimeoutFlags(cmd, &timeout)
+	}
+	return cmd
 }
 
 func newComposeRestartCommand(opts *options, composeOpts *composeOptions) *cobra.Command {
-	return &cobra.Command{Use: "restart", Short: "Restart Compose services", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var timeout int64
+	cmd := &cobra.Command{Use: "restart", Short: "Restart Compose services", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		override, err := stopTimeoutOverride(cmd, timeout)
+		if err != nil {
+			return err
+		}
 		plan, err := loadCompose(cmd, opts, composeOpts)
 		if err != nil {
 			return err
 		}
 		clients := composeClients(opts)
-		if err := composeproject.SetState(cmd.Context(), clients, opts.namespace, plan.Name, "Stopped"); err != nil {
+		if err := composeproject.SetStateWithTimeout(cmd.Context(), clients, opts.namespace, plan.Name, "Stopped", override); err != nil {
 			return err
 		}
 		for _, service := range plan.Services {
-			if err := waitForPhase(cmd.Context(), opts, service.ContainerName, "Stopped", 60*time.Second); err != nil {
+			wait, err := containerStopWaitTimeout(cmd.Context(), opts, service.ContainerName)
+			if err != nil {
+				return err
+			}
+			if err := waitForPhase(cmd.Context(), opts, service.ContainerName, "Stopped", wait); err != nil {
 				return err
 			}
 		}
@@ -186,13 +215,15 @@ func newComposeRestartCommand(opts *options, composeOpts *composeOptions) *cobra
 			return err
 		}
 		for _, service := range plan.Services {
-			if err := waitForPhase(cmd.Context(), opts, service.ContainerName, "Running", 60*time.Second); err != nil {
+			if err := waitForPhase(cmd.Context(), opts, service.ContainerName, "Running", time.Minute); err != nil {
 				return err
 			}
 			fmt.Fprintln(opts.out, service.Name)
 		}
 		return nil
 	}}
+	addStopTimeoutFlags(cmd, &timeout)
+	return cmd
 }
 
 func newComposeDownCommand(opts *options, composeOpts *composeOptions) *cobra.Command {

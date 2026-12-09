@@ -27,6 +27,13 @@ test-unit:
 
 test-e2e: build
 	bash test/e2e/lifecycle.sh
+	bash test/e2e/foreground.sh
+	python3 test/e2e/interactive.py
+	python3 test/e2e/stop-wait.py
+	python3 test/e2e/lifecycle-controls.py
+	python3 test/e2e/restart-policies.py
+	python3 test/e2e/create-inspect.py
+	python3 test/e2e/ps-logs.py
 	bash test/e2e/ports.sh
 	bash test/e2e/port-updates.sh
 	bash test/e2e/compose.sh

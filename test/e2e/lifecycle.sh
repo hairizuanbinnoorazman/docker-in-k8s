@@ -6,7 +6,7 @@ binary="${DOCKUBE_BINARY:-./bin/dockube}"
 name="e2e-lifecycle"
 
 cleanup() {
-  "$binary" --namespace "$namespace" rm "$name" >/dev/null 2>&1 || true
+  "$binary" --namespace "$namespace" rm -f "$name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -63,7 +63,7 @@ kubectl wait --for=condition=Ready pod -l "dockube.io/container-name=$name" -n "
 "$binary" --namespace "$namespace" restart "$name" | grep -q "$name"
 kubectl wait --for=condition=Ready pod -l "dockube.io/container-name=$name" -n "$namespace" --timeout=120s
 
-"$binary" --namespace "$namespace" rm "${id:0:6}" | grep -q "$name"
+"$binary" --namespace "$namespace" rm -f "${id:0:6}" | grep -q "$name"
 
 if kubectl get pod -l "dockube.io/container-name=$name" -n "$namespace" -o name | grep -q .; then
   echo "dependent Pod remains after rm" >&2

@@ -9,7 +9,7 @@ CONTEXT=$(mktemp -d)
 BUILD_LOG=$(mktemp)
 
 cleanup() {
-  "$ROOT/bin/dockube" --namespace "$NAMESPACE" rm "$NAME" >/dev/null 2>&1 || true
+  "$ROOT/bin/dockube" --namespace "$NAMESPACE" rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$CONTEXT" "$BUILD_LOG"
 }
 trap cleanup EXIT

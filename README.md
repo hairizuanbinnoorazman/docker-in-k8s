@@ -46,6 +46,7 @@ The `dockube-user` ServiceAccount needs namespace-scoped RBAC for:
 | `pods` | `get` | Resolving the active Pod |
 | `pods/log` | `get` | `docker logs` |
 | `pods/exec` | `create` | `docker exec` |
+| `pods/attach` | `create` | Interactive `docker run` and `docker attach` |
 | `services` | `get` | Published endpoint lookup |
 | `pods/portforward` | `create` | `dockube port-forward` |
 
@@ -75,32 +76,35 @@ is not implemented.
 
 | Docker workflow | Status | Current support and differences |
 | --- | --- | --- |
-| `docker run IMAGE [COMMAND] [ARG...]` | Partial | Creates a `DockerContainer` custom resource and a Pod. Foreground mode waits for termination but does not attach to the process output. |
+| `docker run IMAGE [COMMAND] [ARG...]` | Partial | Creates a `DockerContainer` custom resource and a Pod. Foreground mode follows merged stdout/stderr logs and returns the process exit code. With `-i`, it attaches to process streams; startup output can precede attachment. OS signals are not proxied. |
 | `docker run -d` | Available | Returns a stable 12-character logical container ID. |
 | `docker run --name NAME` | Available | Assigns a stable logical container name. |
-| `docker run -i`, `docker run -t`, `docker run -it` | Partial | Configures stdin/TTY on the Pod, but foreground `run` does not currently attach an interactive session. |
+| `docker run -i`, `docker run -t`, `docker run -it` | Partial | `-i` attaches stdin and separate stdout/stderr; `-it` adds terminal raw mode, resize, and Ctrl-P Ctrl-Q detachment. Piped stdin works without `-t`. `-t` alone uses log following. See [interactive behavior](docs/cli-compatibility.md#interactive-behavior). |
 | `docker run -p`, `--publish` | Partial | TCP/UDP Service publishing with fixed ports, automatic NodePorts, ranges, and explicit NodePort/LoadBalancer/ClusterIP backends. Endpoint addresses differ from Docker; see [port publishing](docs/port-publishing.md). |
 | `docker run -e`, `-w`, `--entrypoint` | Available | Environment values/inheritance, working directory, and a program entrypoint override. |
-| Other `docker run` flags | Not available | Volumes, resources, networks, privileges, restart policies, and other Docker flags are not implemented. |
-| `docker ps` | Available | Lists running managed resources with requested port mappings; `port` resolves allocated endpoints. |
-| `docker ps -a` | Available | Lists running and stopped/completed managed resources. Other `ps` flags are not implemented. |
+| `docker run/create -l`, `--label` | Partial | Kubernetes-compatible labels; dockube ownership keys are reserved. |
+| `docker run/create --restart` | Partial | `no`, `on-failure[:N]`, `always` and `unless-stopped` use durable controller retries. Each retry replaces the Pod; explicit stops survive controller replacement for both unconditional policies. See [restart policies](docs/restart-policies.md). |
+| Other `docker run` flags | Not available | Volumes, resources, networks, privileges, and other Docker flags are not implemented. |
+| `docker ps` | Available | Lists running and restarting managed resources with requested port mappings; `port` resolves allocated endpoints. |
+| `docker ps -a`, `-q`, filters and formats | Partial | Lists all states, IDs, JSON/templates/tables, labels, status/exit/name/ID/time filters, last/latest, and no-trunc command text. See [listing and logs](docs/ps-logs.md) for supported fields, filter rules and Kubernetes timestamp limits. |
 | `docker logs CONTAINER` | Available | Reads logs from the current Kubernetes Pod. |
 | `docker logs -f` | Available | Follows the current Pod log stream. |
-| `docker logs --tail N` / `-n N` | Available | Returns the requested number of trailing lines. Other log flags are not implemented. |
+| `docker logs --tail`, `--timestamps`, `--since`, `--until` | Partial | Tails, padded timestamps and inclusive time windows with nanosecond client filtering. Follow ends at until even when idle. Stream separation and deleted-Pod log retention differ; see [listing and logs](docs/ps-logs.md). |
 | `docker exec CONTAINER COMMAND [ARG...]` | Available | Uses the Kubernetes Pod exec API and requires a running managed container. |
-| `docker exec -i`, `docker exec -t`, `docker exec -it` | Available | Supports stdin and TTY streaming through the Kubernetes API. |
-| `docker stop CONTAINER [...]` | Available | Deletes the active Pod and retains the logical container as stopped. Docker timeout flags are not implemented. |
-| `docker start CONTAINER [...]` | Available | Creates a replacement Pod while retaining the logical container name and ID. |
+| `docker exec -i`, `docker exec -t`, `docker exec -it` | Available | Supports stdin, terminal raw mode and resize through the Kubernetes API; returns the remote process exit code. |
+| `docker stop/restart -t`, `--timeout`, `--time` | Partial | Requests per-command Kubernetes termination grace; stored defaults use run/create `--stop-timeout`. Runtime minimum grace and signal timing differ from Docker. See [lifecycle controls](docs/lifecycle-controls.md). |
+| `docker start CONTAINER [...]` | Available | Starts Created containers or creates a replacement Pod for stopped/completed containers while retaining the logical name and ID. |
 | `docker restart CONTAINER [...]` | Available | Stops and recreates the Pod. The replacement can receive a new Pod UID, IP, and node. |
-| `docker rm CONTAINER [...]` | Available | Deletes the logical container and its managed Pod. Force and volume flags are not implemented. |
+| `docker rm CONTAINER [...]`, `rm -f` | Partial | Plain rm refuses active/uncertain executions; force explicitly deletes them. UID/version checks protect normal concurrent changes and name reuse. Kubernetes force deletion is asynchronous; volume/link flags remain unsupported. |
 | Container name lookup | Available | Commands accept the logical name. |
 | Container ID lookup | Available | Commands accept an unambiguous prefix of the 12-character logical ID. |
 | `docker port` | Partial | Resolves published Kubernetes Service endpoints by container name or ID and optional private port/protocol. |
 | `dockube port-forward` | Available | Explicit localhost TCP forwarding through the Kubernetes API while the command runs. |
-| `docker create` | Not available | No create-without-starting command yet. |
-| `docker inspect` | Not available | Kubernetes resources can be inspected with `kubectl` in the meantime. |
-| `docker attach` | Not available | Only `exec` currently supports interactive streaming. |
-| `docker kill`, `wait`, `cp`, `top`, `stats`, `events` | Not available | Not implemented. |
+| `docker create` | Partial | Stores a Created resource without a Pod, Service or image pull until start. Accepts supported run configuration flags. |
+| `docker inspect` | Partial | JSON and Go templates for documented identity/state/config fields plus Kubernetes details. See [create and inspect](docs/inspect.md); image defaults and Engine host data are not fabricated. |
+| `docker attach [--no-stdin] CONTAINER` | Partial | Attaches to current main process streams; supports TTY resize and Ctrl-P Ctrl-Q detach. Does not replay logs or proxy OS signals. Custom detach keys and signal-proxy flags are not implemented. |
+| `docker wait CONTAINER [...]` | Partial | Waits for completion or explicit stop and prints recorded exit codes in argument order. Waiters track Pod execution identity across restart; missing kubelet status is an error. Only the latest termination record is retained. |
+| `docker kill`, `cp`, `top`, `stats`, `events` | Not available | Not implemented. |
 | `docker compose config` | Available | Uses compose-go/v2 to merge, interpolate, normalize, and validate the complete project without cluster access. |
 | `docker compose up -d` | Partial | Idempotently creates one logical workload and ClusterIP Service per service, plus ConfigMaps and PVCs. Replicas are limited to one. `--publish-mode` opts into external Service publishing. |
 | `docker compose ps`, `logs` | Available | Lists project workloads and reads current Pod logs. `logs -f` is best used with one service. |
@@ -189,6 +193,8 @@ sanitized evidence, discovered issues, and GKE deployment requirements. Other
 managed Kubernetes services and Kubernetes versions have not yet been
 validated, so compatibility with them should not be assumed.
 
+See [the CLI compatibility follow-up](docs/cli-compatibility.md) for remaining
+single-container gaps and their implementation order.
 See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for architecture,
 compatibility boundaries, security constraints, and the remaining task list.
 See [docs/build-operations.md](docs/build-operations.md) for build-namespace
@@ -213,6 +219,7 @@ remove stale project workloads without creating duplicates.
 | `environment`, `env_file` | Supported | Resolved by compose-go before apply; values are stored in the workload spec. |
 | `working_dir`, `stdin_open`, `tty` | Supported | Container fields. |
 | `expose`, `ports` | Partial | Internal ClusterIP DNS ports by default. `compose --publish-mode nodeport|loadbalancer|clusterip up -d` also publishes `ports` through an owned Service; host IP bindings remain unsupported. |
+| `restart` | Partial | Service restart policy uses controller retries. `deploy.restart_policy` remains rejected. See [restart policies](docs/restart-policies.md). |
 | `deploy.resources` CPU/memory requests and limits | Supported | Kubernetes resource requests and limits. |
 | `healthcheck` with `CMD` or `CMD-SHELL` | Supported | Readiness and liveness exec probes; `start_period` also creates a startup probe. |
 | Named volumes | Supported | 1 GiB `ReadWriteOnce` PVCs by default. External volumes reference existing PVCs. PVCs survive `down`; `down --volumes` deletes managed PVCs. |

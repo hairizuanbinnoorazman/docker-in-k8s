@@ -8,7 +8,7 @@ forward_pid=""
 run() { "$binary" --namespace "$namespace" "$@"; }
 cleanup() {
   if [[ -n "$forward_pid" ]]; then kill "$forward_pid" 2>/dev/null || true; wait "$forward_pid" 2>/dev/null || true; fi
-  for suffix in tcp udp auto range conflict cluster flags compose-web; do run rm "$prefix-$suffix" >/dev/null 2>&1 || true; done
+  for suffix in tcp udp auto range conflict cluster flags compose-web; do run rm -f "$prefix-$suffix" >/dev/null 2>&1 || true; done
   docker rm -f "$prefix-docker-tcp" "$prefix-docker-udp" "$prefix-docker-flags" "$prefix-docker-conflict" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -134,6 +134,6 @@ test "$(run logs "$prefix-flags")" = "$expected"
 echo 'PASS environment, cwd, and entrypoint Docker parity'
 
 # Explicit finalizer cleanup, rather than relying on eventual garbage collection.
-run rm "$prefix-tcp" >/dev/null
+run rm -f "$prefix-tcp" >/dev/null
 if kubectl get service -n "$namespace" -l "dockube.io/container-name=$prefix-tcp" -o name | grep -q .; then echo 'publishing Service leaked after rm' >&2; exit 1; fi
 echo 'PASS publishing Service cleanup'

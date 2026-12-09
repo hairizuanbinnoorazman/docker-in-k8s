@@ -112,6 +112,11 @@ func applyContainer(ctx context.Context, client dynamic.Interface, namespace, na
 			labels[key] = value
 		}
 		current.SetLabels(labels)
+		currentSpec, err := api.Spec(current)
+		if err != nil {
+			return err
+		}
+		spec.RunRequest = currentSpec.RunRequest
 		if err := api.SetSpec(current, spec); err != nil {
 			return err
 		}
@@ -219,6 +224,15 @@ func List(ctx context.Context, clients Clients, namespace, project string) ([]un
 }
 
 func SetState(ctx context.Context, clients Clients, namespace, project, state string) error {
+	return SetStateWithTimeout(ctx, clients, namespace, project, state, nil)
+}
+
+func SetStateWithTimeout(ctx context.Context, clients Clients, namespace, project, state string, timeout *int64) error {
+	if timeout != nil {
+		if err := api.ValidateStopTimeout(*timeout); err != nil {
+			return err
+		}
+	}
 	items, err := List(ctx, clients, namespace, project)
 	if err != nil {
 		return err
@@ -227,18 +241,25 @@ func SetState(ctx context.Context, clients Clients, namespace, project, state st
 		return fmt.Errorf("Compose project %s has no workloads", project)
 	}
 	for i := range items {
-		spec, err := api.Spec(&items[i])
-		if err != nil {
+		resource := clients.Dynamic.Resource(api.GVR).Namespace(namespace)
+		if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			current, err := resource.Get(ctx, items[i].GetName(), metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if current.GetLabels()[api.ProjectLabel] != project {
+				return fmt.Errorf("DockerContainer %s is owned by another project", current.GetName())
+			}
+			if err := api.RequestStateWithTimeout(current, state, timeout); err != nil {
+				return err
+			}
+			_, err = resource.Update(ctx, current, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 			return err
-		}
-		spec.DesiredState = state
-		if err := api.SetSpec(&items[i], spec); err != nil {
-			return err
-		}
-		if _, err := clients.Dynamic.Resource(api.GVR).Namespace(namespace).Update(ctx, &items[i], metav1.UpdateOptions{}); err != nil {
+		}); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 

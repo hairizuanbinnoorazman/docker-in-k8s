@@ -98,3 +98,17 @@ func TestSetSpecRoundTripExtendedFields(t *testing.T) {
 		t.Fatalf("round trip = %+v", got)
 	}
 }
+
+func TestPodStdinLifecycle(t *testing.T) {
+	for _, tc := range []struct{ stdin, tty, once bool }{
+		{false, false, false}, {true, false, true}, {true, true, false}, {false, true, false},
+	} {
+		spec := ContainerSpec{Image: "busybox", Stdin: tc.stdin, TTY: tc.tty}
+		obj := NewContainer("test", "workloads", spec)
+		pod := PodFor(obj, spec)
+		main := pod.Spec.Containers[0]
+		if main.Stdin != tc.stdin || main.TTY != tc.tty || main.StdinOnce != tc.once {
+			t.Fatalf("stdin=%v tty=%v: stdinOnce=%v", tc.stdin, tc.tty, main.StdinOnce)
+		}
+	}
+}

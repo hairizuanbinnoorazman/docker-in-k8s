@@ -35,6 +35,9 @@ spec:
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: "!has(self.stopGracePeriodSeconds) || (has(self.desiredState) && self.desiredState == 'Stopped')"
+                  message: "stopGracePeriodSeconds is only valid while desiredState is Stopped"
               required:
                 - image
               properties:
@@ -49,12 +52,44 @@ spec:
                   type: array
                   items:
                     type: string
+                restartPolicy:
+                  type: object
+                  required: [name]
+                  x-kubernetes-validations:
+                    - rule: "self.name == 'on-failure' || !has(self.maximumRetryCount) || self.maximumRetryCount == 0"
+                      message: "maximumRetryCount only applies to on-failure"
+                  properties:
+                    name:
+                      type: string
+                      enum: ["no", "on-failure", "always", "unless-stopped"]
+                    maximumRetryCount:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                      maximum: 2147483647
+                stopTimeoutSeconds:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  maximum: 9223285636
+                stopGracePeriodSeconds:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  maximum: 9223285636
+                runRequest:
+                  type: string
+                  maxLength: 128
                 desiredState:
                   type: string
+                  x-kubernetes-validations:
+                    - rule: "self != 'Created' || oldSelf == 'Created'"
+                      message: "an existing execution cannot transition back to Created"
                   default: Running
                   enum:
                     - Running
                     - Stopped
+                    - Created
                 stdin:
                   type: boolean
                   default: false

@@ -195,8 +195,8 @@ func validate(project *composetypes.Project) error {
 		if service.ContainerName != "" {
 			return unsupported("service " + name + " container_name")
 		}
-		if service.Restart != "" || (service.Deploy != nil && service.Deploy.RestartPolicy != nil) {
-			return unsupported("service " + name + " restart policy")
+		if service.Deploy != nil && service.Deploy.RestartPolicy != nil {
+			return unsupported("service " + name + " deploy.restart_policy")
 		}
 		if service.GetScale() != 1 {
 			return unsupported("service " + name + " replicas other than 1")
@@ -253,7 +253,7 @@ func validate(project *composetypes.Project) error {
 }
 
 func validateServiceFields(name string, service composetypes.ServiceConfig) error {
-	allowed := map[string]bool{"Name": true, "Command": true, "Configs": true, "CustomLabels": true, "DependsOn": true, "Deploy": true, "Entrypoint": true, "Environment": true, "EnvFiles": true, "Expose": true, "HealthCheck": true, "Image": true, "Networks": true, "Ports": true, "Secrets": true, "StdinOpen": true, "Tty": true, "Volumes": true, "WorkingDir": true}
+	allowed := map[string]bool{"Name": true, "Command": true, "Configs": true, "CustomLabels": true, "DependsOn": true, "Deploy": true, "Entrypoint": true, "Environment": true, "EnvFiles": true, "Expose": true, "HealthCheck": true, "Image": true, "Networks": true, "Ports": true, "Secrets": true, "Restart": true, "StdinOpen": true, "Tty": true, "Volumes": true, "WorkingDir": true}
 	value := reflect.ValueOf(service)
 	typ := value.Type()
 	for i := 0; i < value.NumField(); i++ {
@@ -318,7 +318,11 @@ func translate(project *composetypes.Project, namespace string, normalized []byt
 
 func translateService(project *composetypes.Project, name string, service composetypes.ServiceConfig, namespace string, plan *Plan) (ServicePlan, error) {
 	containerName := dnsName(project.Name + "-" + name)
-	spec := api.ContainerSpec{Image: service.Image, Command: []string(service.Entrypoint), Args: []string(service.Command), DesiredState: "Running", Stdin: service.StdinOpen, TTY: service.Tty, WorkingDir: service.WorkingDir, Labels: map[string]string{api.ProjectLabel: project.Name, api.ServiceLabel: name}}
+	policy, err := api.ParseRestartPolicy(service.Restart)
+	if err != nil {
+		return ServicePlan{}, fmt.Errorf("service %s: %w", name, err)
+	}
+	spec := api.ContainerSpec{RestartPolicy: policy, Image: service.Image, Command: []string(service.Entrypoint), Args: []string(service.Command), DesiredState: "Running", Stdin: service.StdinOpen, TTY: service.Tty, WorkingDir: service.WorkingDir, Labels: map[string]string{api.ProjectLabel: project.Name, api.ServiceLabel: name}}
 	keys := make([]string, 0, len(service.Environment))
 	for key := range service.Environment {
 		keys = append(keys, key)

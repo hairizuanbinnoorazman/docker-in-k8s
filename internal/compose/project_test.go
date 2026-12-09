@@ -298,3 +298,17 @@ func TestExplicitComposePublishing(t *testing.T) {
 		t.Fatal("published Compose ports were lost")
 	}
 }
+
+func TestComposeRestartPolicies(t *testing.T) {
+	for _, policy := range []string{"no", "on-failure:2", "always", "unless-stopped"} {
+		path := writeCompose(t, t.TempDir(), "name: restarttest\nservices:\n  web:\n    image: busybox:1.36\n    restart: \""+policy+"\"\n")
+		plan, err := Load(context.Background(), LoadOptions{Files: []string{path}}, "ns")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ := api.ParseRestartPolicy(policy)
+		if api.EffectiveRestartPolicy(plan.Services[0].Spec) != api.EffectiveRestartPolicy(api.ContainerSpec{RestartPolicy: want}) {
+			t.Fatal("policy lost")
+		}
+	}
+}

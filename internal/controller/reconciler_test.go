@@ -270,3 +270,37 @@ func TestPublishingBackendTransitionClearsProviderFields(t *testing.T) {
 		t.Fatal("retained fields invalid for a ClusterIP Service")
 	}
 }
+
+func TestCreatedDoesNotAllocateWorkloadResources(t *testing.T) {
+	spec := api.ContainerSpec{Image: "busybox", DesiredState: "Created", PublishedPorts: []api.PublishedPort{{Target: 80, Protocol: "TCP"}}, PublishMode: "nodeport"}
+	obj := api.NewContainer("created", "workloads", spec)
+	obj.SetUID(types.UID("created"))
+	obj.SetFinalizers([]string{api.Finalizer})
+	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
+	core := kubernetesfake.NewSimpleClientset()
+	reconciler := New(dynamic, core, "workloads")
+	if err := reconciler.Reconcile(context.Background(), obj); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := dynamic.Resource(api.GVR).Namespace("workloads").Get(context.Background(), "created", metav1.GetOptions{})
+	if err != nil || api.Status(saved).Phase != "Created" {
+		t.Fatalf("status=%v err=%v", saved, err)
+	}
+	for _, action := range core.Actions() {
+		if action.GetVerb() != "get" {
+			t.Fatalf("create allocated resource: %v", action)
+		}
+	}
+	if err := api.RequestState(saved, "Running"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dynamic.Resource(api.GVR).Namespace("workloads").Update(context.Background(), saved, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconciler.Reconcile(context.Background(), saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.CoreV1().Pods("workloads").Get(context.Background(), api.PodName("created", "created"), metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}

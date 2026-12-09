@@ -4,7 +4,7 @@ binary="${DOCKUBE_BINARY:-./bin/dockube}"
 namespace="${DOCKUBE_NAMESPACE:-dockube-workloads}"
 name="port-update-$$"
 run() { "$binary" --namespace "$namespace" "$@"; }
-cleanup() { run rm "$name" >/dev/null 2>&1 || true; run rm "$name-lb" >/dev/null 2>&1 || true; }
+cleanup() { run rm -f "$name" >/dev/null 2>&1 || true; run rm -f "$name-lb" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 run run -d --name "$name" -p 8080 -p 8080 busybox:1.36 sh -c 'mkdir -p /tmp/www; echo port-updates >/tmp/www/index.html; exec httpd -f -p 8080 -h /tmp/www' >/dev/null
 for _ in $(seq 1 60); do
