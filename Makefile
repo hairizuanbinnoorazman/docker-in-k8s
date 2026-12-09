@@ -27,6 +27,7 @@ test-unit:
 
 test-e2e: build
 	bash test/e2e/lifecycle.sh
+	bash test/e2e/volumes.sh
 	bash test/e2e/foreground.sh
 	python3 test/e2e/interactive.py
 	python3 test/e2e/stop-wait.py

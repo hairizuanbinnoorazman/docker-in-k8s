@@ -48,6 +48,7 @@ The `dockube-user` ServiceAccount needs namespace-scoped RBAC for:
 | `pods/exec` | `create` | `docker exec` |
 | `pods/attach` | `create` | Interactive `docker run` and `docker attach` |
 | `services` | `get` | Published endpoint lookup |
+| `persistentvolumeclaims` | `get`, `create` | Reuse or provision named PVCs for run/create `-v` (`create` only needed for missing claims) |
 | `pods/portforward` | `create` | `dockube port-forward` |
 
 The toolbox Pod must allow its ServiceAccount token to be mounted. This access
@@ -84,7 +85,8 @@ is not implemented.
 | `docker run -e`, `-w`, `--entrypoint` | Available | Environment values/inheritance, working directory, and a program entrypoint override. |
 | `docker run/create -l`, `--label` | Partial | Kubernetes-compatible labels; dockube ownership keys are reserved. |
 | `docker run/create --restart` | Partial | `no`, `on-failure[:N]`, `always` and `unless-stopped` use durable controller retries. Each retry replaces the Pod; explicit stops survive controller replacement for both unconditional policies. See [restart policies](docs/restart-policies.md). |
-| Other `docker run` flags | Not available | Volumes, resources, networks, privileges, and other Docker flags are not implemented. |
+| `docker run/create -v`, `--volume` | Partial | Mount a namespace PVC using `CLAIM:/path[:ro\|rw]`; missing claims are created as 1 GiB ReadWriteOnce using the default StorageClass. Claims survive removal; host binds and anonymous volumes are unsupported. See [volumes](docs/volumes.md). |
+| Other `docker run` flags | Not available | Resources, networks, privileges, and other Docker flags are not implemented. |
 | `docker ps` | Available | Lists running and restarting managed resources with requested port mappings; `port` resolves allocated endpoints. |
 | `docker ps -a`, `-q`, filters and formats | Partial | Lists all states, IDs, JSON/templates/tables, labels, status/exit/name/ID/time filters, last/latest, and no-trunc command text. See [listing and logs](docs/ps-logs.md) for supported fields, filter rules and Kubernetes timestamp limits. |
 | `docker logs CONTAINER` | Available | Reads logs from the current Kubernetes Pod. |

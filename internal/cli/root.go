@@ -173,6 +173,7 @@ func newRunCommand(opts *options) *cobra.Command { return newContainerCommand(op
 func newContainerCommand(opts *options, createOnly bool) *cobra.Command {
 	var name string
 	var publish []string
+	var volumes []string
 	var publishMode string
 	var env []string
 	var labels []string
@@ -209,11 +210,15 @@ func newContainerCommand(opts *options, createOnly bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			mounts, err := parseVolumeFlags(volumes)
+			if err != nil {
+				return err
+			}
 			if name == "" {
 				name = generatedName(args[0])
 			}
 			spec := api.ContainerSpec{
-				RestartPolicy: policy, Image: args[0], DesiredState: "Running", Stdin: stdin, TTY: tty, PublishedPorts: ports, PublishMode: publishMode, WorkingDir: workdir,
+				RestartPolicy: policy, Image: args[0], DesiredState: "Running", Stdin: stdin, TTY: tty, PublishedPorts: ports, PublishMode: publishMode, WorkingDir: workdir, Mounts: mounts,
 			}
 			if cmd.Flags().Changed("stop-timeout") {
 				spec.StopTimeoutSeconds = &stopTimeout
@@ -246,6 +251,9 @@ func newContainerCommand(opts *options, createOnly bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := ensureVolumeClaims(cmd.Context(), opts, mounts); err != nil {
+				return err
+			}
 			obj := api.NewContainer(name, opts.namespace, spec)
 			created, err := opts.client.Resource(api.GVR).Namespace(opts.namespace).Create(cmd.Context(), obj, metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
 			if err != nil {
@@ -266,6 +274,7 @@ func newContainerCommand(opts *options, createOnly bool) *cobra.Command {
 	cmd.Flags().Int64Var(&stopTimeout, "stop-timeout", 10, "default Kubernetes stop grace in seconds")
 	cmd.Flags().StringVar(&name, "name", "", "assign a name")
 	cmd.Flags().StringArrayVarP(&publish, "publish", "p", nil, "publish [PORT:]CONTAINER_PORT[/tcp|udp] through a Service")
+	cmd.Flags().StringArrayVarP(&volumes, "volume", "v", nil, "mount a namespace PVC: CLAIM:/absolute/path[:ro|rw] (create missing claims as 1Gi ReadWriteOnce; retain on rm)")
 	cmd.Flags().StringVar(&publishMode, "publish-mode", "nodeport", "Service publishing: nodeport, loadbalancer, clusterip")
 	cmd.Flags().StringArrayVarP(&labels, "label", "l", nil, "set a Kubernetes-compatible label KEY[=VALUE]")
 	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "set NAME=value or inherit NAME from the local environment")
